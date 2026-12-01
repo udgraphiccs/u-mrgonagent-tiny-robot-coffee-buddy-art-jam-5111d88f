@@ -7,6 +7,7 @@
 // square, at most 1024x1024, at most 1 MiB) and then writes it out
 // byte-for-byte, so every run produces identical output.
 
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,6 +111,10 @@ function inspectPng(buf: Buffer): PngInfo {
   return { width, height, bitDepth, colorType };
 }
 
+function sha256Hex(buf: Buffer): string {
+  return createHash("sha256").update(buf).digest("hex");
+}
+
 function main(): void {
   const here = dirname(fileURLToPath(import.meta.url));
   const assetPath = join(here, "assets", "robot-1024.png");
@@ -128,8 +133,27 @@ function main(): void {
 
   mkdirSync(OUT_DIR, { recursive: true });
   writeFileSync(OUT_PATH, asset);
+
+  // Verify the write landed intact: re-read the output and require it to
+  // be byte-for-byte identical to the validated asset. A short or
+  // corrupted write (full disk, interrupted flush) must fail loudly here
+  // rather than leave a broken entry.png behind.
+  const written = readFileSync(OUT_PATH);
+  if (written.length !== asset.length) {
+    throw new Error(
+      `output truncated: wrote ${written.length} of ${asset.length} bytes to ${OUT_PATH}`,
+    );
+  }
+  const assetDigest = sha256Hex(asset);
+  const writtenDigest = sha256Hex(written);
+  if (writtenDigest !== assetDigest) {
+    throw new Error(
+      `output corrupted: sha256 ${writtenDigest} does not match asset sha256 ${assetDigest}`,
+    );
+  }
+
   console.log(
-    `wrote ${OUT_PATH}: ${info.width}x${info.height} PNG, ${asset.length} bytes`,
+    `wrote ${OUT_PATH}: ${info.width}x${info.height} PNG, ${asset.length} bytes, sha256 ${writtenDigest}`,
   );
 }
 
